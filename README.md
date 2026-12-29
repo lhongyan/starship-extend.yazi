@@ -2,7 +2,7 @@
 
 一个**纯 Lua、零外部依赖**的 yazi 插件：在顶栏或状态栏用 starship 风格的多段链式色块，实时显示**当前光标文件的默认打开程序**（例如 `表格 ▸ WPS Office`、`编辑 ▸ nvim`、`解压 ▸ ouch`）。
 
-无需 Rust、无需预编译二进制，跨平台可用，支持 `ya pkg` 一键安装。
+无需编译或预编译二进制，跨平台可用，支持 `ya pkg` 一键安装。
 
 ## 特性
 
@@ -59,24 +59,6 @@ require("starship-extend"):setup({
 on   = "<A-o>"
 run  = "plugin starship-extend"
 desc = "查看默认打开方式的完整命令"
-```
-
-## 可选：独立命令行工具（`cli/`）
-
-插件本身**完全不依赖**这个命令行工具。如果你还想在终端里直接敲命令查看某个文件的默认打开方式（或输出彩色分段接入 shell 提示符），可以编译 `cli/` 下的可选 Rust 工具：
-
-```bash
-cd cli
-cargo build --release
-ln -sf "$(pwd)/target/release/opener" ~/.local/bin/opener
-```
-
-用法：
-
-```bash
-opener <文件路径>            # 彩色分段（加 --plain 纯文字，加 --json 输出 JSON）
-opener render --label "Neovim 编辑" --run "nvim %s" --strip "使用 "
-opener render --label "默认浏览器" --run "xdg-open %s" --style rounded
 ```
 
 ## License
