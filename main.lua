@@ -158,28 +158,48 @@ local function ensure_binary(custom_bin)
 	end)
 	local asset = cfg_dir .. "/plugins/starship-extend.yazi/assets/opener"
 
-	local need_copy = true
-	if file_readable(dest) and file_readable(asset) then
-		local f1, f2 = io.open(asset, "rb"), io.open(dest, "rb")
-		if f1 and f2 then
-			need_copy = (f1:read("*a") ~= f2:read("*a"))
+	local asset_size = 0
+	if file_readable(asset) then
+		local fa = io.open(asset, "rb")
+		if fa then
+			asset_size = fa:seek("end") or 0
+			fa:close()
 		end
-		if f1 then f1:close() end
-		if f2 then f2:close() end
 	end
-	if need_copy and file_readable(asset) then
+	local dest_size = 0
+	if file_readable(dest) then
+		local fd = io.open(dest, "rb")
+		if fd then
+			dest_size = fd:seek("end") or 0
+			fd:close()
+		end
+	end
+	if asset_size > 0 and (asset_size ~= dest_size or dest_size == 0) then
 		os.execute(string.format('mkdir -p "%s"', dir))
 		local tmp = dest .. ".tmp"
 		local fin, fout = io.open(asset, "rb"), io.open(tmp, "wb")
+		local copied = false
 		if fin and fout then
-			fout:write(fin:read("*a"))
+			local data = fin:read("*a")
+			if data and #data == asset_size then
+				copied = fout:write(data) ~= nil
+			end
 		end
 		if fin then fin:close() end
 		if fout then fout:close() end
-		os.execute(string.format('mv -f "%s" "%s" && chmod 755 "%s"', tmp, dest, dest))
+		if copied then
+			os.execute(string.format('mv -f "%s" "%s" && chmod 755 "%s"', tmp, dest, dest))
+		end
 	end
-	if file_readable(dest) then
-		return dest
+	if file_readable(dest) and dest_size >= 0 then
+		local fd = io.open(dest, "rb")
+		if fd then
+			local sz = fd:seek("end") or 0
+			fd:close()
+			if sz > 0 and (asset_size == 0 or sz == asset_size) then
+				return dest
+			end
+		end
 	end
 	return custom_bin or "opener"
 end
