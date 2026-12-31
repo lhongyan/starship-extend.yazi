@@ -492,6 +492,71 @@ local function compute_span_data(info, cfg)
 	return spans
 end
 
+local function format_kb(kb)
+	local bytes = kb * 1024
+	local g = bytes / (1024 * 1024 * 1024)
+	if g >= 1024 then
+		return string.format(g >= 1024 * 10 and "%.0fT" or "%.1fT", g / 1024)
+	elseif g >= 10 then
+		return string.format("%.0fG", g)
+	elseif g >= 1 then
+		return string.format("%.1fG", g)
+	end
+	local m = bytes / (1024 * 1024)
+	return string.format("%.0fM", m)
+end
+
+local disk_free_text = nil
+local save_disk = ya.sync(function(_, text)
+	disk_free_text = text
+	ui.render()
+end)
+
+local function refresh_disk(cwd_str)
+	if not cwd_str or cwd_str == "" or cwd_str:find("://", 1, true) then
+		return
+	end
+	local out = Command("df")
+		:arg({ "-k", "-P", "--", cwd_str })
+		:stdout(Command.PIPED)
+		:stderr(Command.NULL)
+		:output()
+	if out and out.status and out.status.success and out.stdout then
+		for line in out.stdout:gmatch("[^\r\n]+") do
+			local fs, blocks, used, avail = line:match("^(%S+)%s+(%d+)%s+(%d+)%s+(%d+)")
+			if fs and tonumber(blocks) and tonumber(avail) then
+				save_disk(format_kb(tonumber(avail)))
+				return
+			end
+		end
+	end
+end
+
+local function disk_spans_only(cfg, text, tail_bg)
+	if not text then return nil end
+	local bg = cfg.disk_bg ~= "" and cfg.disk_bg or "#b8bb26"
+	local fg = cfg.disk_fg ~= "" and cfg.disk_fg or "#1d2021"
+	local icon = cfg.disk_icon ~= "" and cfg.disk_icon or "\u{f0a0}"
+	local label = icon ~= "" and (icon .. " " .. text) or text
+	if cfg.style == "chain" then
+		local out = {
+			{ "\u{e0b6}", bg, nil },
+			{ " " .. label .. " ", fg, bg },
+		}
+		if tail_bg then
+			out[#out + 1] = { "\u{e0b0}", bg, tail_bg }
+		else
+			out[#out + 1] = { "\u{e0b4}", bg, nil }
+		end
+		return out
+	end
+	return {
+		{ "\u{e0b6}", bg, nil },
+		{ " " .. label .. " ", fg, bg },
+		{ "\u{e0b4}", bg, nil },
+	}
+end
+
 local function apply_position(fn, order, position)
 	if position == "header_left" then
 		Header:children_add(fn, order, Header.LEFT)
@@ -505,7 +570,7 @@ local function apply_position(fn, order, position)
 end
 
 return {
-	setup = function(_, args)
+	setup = function(self, args)
 		args = args or {}
 		local cfg = {
 			position = args.position or "header_right",
@@ -518,22 +583,67 @@ return {
 			bg = args.bg or "",
 			fg = args.fg or "",
 			max_length = args.max_length or 16,
+			disk = args.disk ~= nil and args.disk or true,
+			disk_icon = args.disk_icon or "",
+			disk_bg = args.disk_bg or "",
+			disk_fg = args.disk_fg or "",
 		}
 
+		if cfg.disk then
+			local last_disk_cwd = nil
+			local request_disk = function()
+				local ok, cwd = pcall(function() return cx.active.current.cwd end)
+				if not ok or not cwd then return end
+				local cwd_str = tostring(cwd):gsub("^local://", "")
+				if cwd_str ~= last_disk_cwd then
+					last_disk_cwd = cwd_str
+					ya.emit("plugin", { self._id, "__disk__:" .. cwd_str })
+				end
+			end
+			ps.sub("cd", request_disk)
+			ps.sub("tab", request_disk)
+			ps.sub("hover", request_disk)
+		end
+
 		local last_sig = false
-		local last_spans = nil
+		local last_opener = nil
 		apply_position(function()
 			local info = core_info_now()
 			local sig = info and info.key or ""
 			if sig ~= last_sig then
 				last_sig = sig
-				last_spans = compute_span_data(info, cfg)
+				last_opener = compute_span_data(info, cfg)
 			end
-			if not last_spans then
+
+			local combined = {}
+			if cfg.disk then
+				local tail_bg = nil
+				if last_opener and cfg.style == "chain" then
+					tail_bg = last_opener[2] and last_opener[2][3]
+				end
+				local dsp = disk_spans_only(cfg, disk_free_text, tail_bg)
+				if dsp then
+					for _, s in ipairs(dsp) do combined[#combined + 1] = s end
+				end
+			end
+
+			if last_opener then
+				local start_i = 1
+				if cfg.disk and #combined > 0 and cfg.style == "chain" and last_opener[1] and last_opener[1][1] == "\u{e0b6}" then
+					start_i = 2
+				elseif cfg.disk and #combined > 0 then
+					combined[#combined + 1] = { " ", nil, nil }
+				end
+				for i = start_i, #last_opener do
+					combined[#combined + 1] = last_opener[i]
+				end
+			end
+
+			if #combined == 0 then
 				return ""
 			end
 			local spans = {}
-			for i, s in ipairs(last_spans) do
+			for i, s in ipairs(combined) do
 				local sp = ui.Span(s[1])
 				if s[2] then sp = sp:fg(s[2]) end
 				if s[3] then sp = sp:bg(s[3]) end
@@ -543,7 +653,11 @@ return {
 		end, cfg.order, cfg.position)
 	end,
 
-	entry = function()
+	entry = function(_, job)
+		local disk_cwd = job and job.args and tostring(job.args[1] or ""):match("^__disk__:(.*)$")
+		if disk_cwd then
+			return refresh_disk(disk_cwd)
+		end
 		local info = read_core()
 		if not info then
 			return ya.notify({ title = "默认打开方式", content = "当前没有可打开的文件", level = "warn", timeout = 3 })
